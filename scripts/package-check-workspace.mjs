@@ -75,6 +75,9 @@ export async function checkPackage(root, verify) {
   if (realpathSync(root) !== resolve(root)) throw new Error('Expected a local package directory');
   reap(root);
   const dir = mkdtempSync(join(root, '.checking-'));
+  const record = 'candidate-evidence.json';
+  let result;
+  let bytes;
   try {
     writeFileSync(
       join(dir, '.package-check.json'),
@@ -88,7 +91,7 @@ export async function checkPackage(root, verify) {
     );
     const work = join(dir, 'work');
     mkdirSync(work);
-    const result = await verify(work);
+    result = await verify(work);
     const { filename, sha256 } = result.tarball;
     if (
       basename(filename) !== filename ||
@@ -110,8 +113,7 @@ export async function checkPackage(root, verify) {
     const archive = join(output, filename);
     renameSync(join(work, filename), archive);
     result.tarball.path = join(target, filename);
-    const record = 'candidate-evidence.json';
-    const bytes = JSON.stringify(result, null, 2) + '\n';
+    bytes = JSON.stringify(result, null, 2) + '\n';
     writeFileSync(join(output, record), bytes);
     try {
       renameSync(output, target);
@@ -126,10 +128,17 @@ export async function checkPackage(root, verify) {
       )
         throw error;
     }
-    writeFileSync(join(work, record), bytes);
-    renameSync(join(work, record), join(root, record));
-    return result;
   } finally {
     cleanup(dir);
   }
+  // A cleanup failure must leave the previous successful handoff in place.
+  const pending = dir + '.json';
+  writeFileSync(pending, bytes, { flag: 'wx' });
+  try {
+    renameSync(pending, join(root, record));
+  } catch (error) {
+    rmSync(pending, { force: true });
+    throw error;
+  }
+  return result;
 }
